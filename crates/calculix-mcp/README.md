@@ -86,7 +86,7 @@ VS Code (GitHub Copilot) reads the same `mcpServers` block from `.mcp.json` at t
 
 `--root` is optional. Without it the models folder follows your project: Claude Code and the `agy` CLI use the folder you opened, clients with MCP `roots` use their workspace folders, and otherwise you tell the assistant where the models are and it calls `models_folder`. The root of the disk, the home folder itself and system folders are never used.
 
-On Debian and Ubuntu, stock CalculiX is the `calculix-ccx` package (`--ccx ccx=/usr/bin/ccx`). On Windows, write paths in JSON as `C:/cases` or `C:\\cases`. The server is developed and tested on macOS; Linux is expected to work, and on Windows stopping a solver ends only its direct process.
+On Debian and Ubuntu, stock CalculiX is the `calculix-ccx` package (`--ccx ccx=/usr/bin/ccx`). On Windows, write paths in JSON as `C:/cases` or `C:\\cases`. The server is developed on macOS. CI runs the tests on Linux (x86_64 and arm64), macOS and Windows, and on Linux also drives real solves with CalculiX MultiSolver (MUMPS) and stock `calculix-ccx`. On Windows stopping a solver ends only its direct process.
 
 ## Tools
 
