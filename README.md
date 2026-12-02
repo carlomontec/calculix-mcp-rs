@@ -8,14 +8,25 @@
 
 **Let an AI agent work on real CalculiX models.** `calculix-mcp` is a Model Context Protocol server that gives Claude, Antigravity or any MCP client direct access to your finite-element work: it builds geometry and meshes through CalculiX GraphiX, reads decks with their whole `*INCLUDE` tree and edits them into new files, checks the mesh, selects faces and finds contact pairs, runs the solver in the background, explains convergence problems, and quotes exact results with node ids from ASCII or binary `.frd` files.
 
-It is written in Rust, works on the decks and result files you already have, and never asks the model to estimate a number it can compute. The repository also includes [`cgx-top`](#cgx-top-results-in-your-terminal), a small terminal tool for checking results by hand.
+There is no AI model inside the server: it is a plain interface that reads CalculiX files and runs ccx and cgx, so every number in an answer comes from CalculiX, not from the language model. It is written in Rust, works on the decks and result files you already have, and never asks the model to estimate a number it can compute. The repository also includes [`cgx-top`](#cgx-top-results-in-your-terminal), a small terminal tool for checking results by hand.
 
 ```mermaid
-flowchart LR
-    C["AI client<br/>Claude Code · Antigravity"] -- "MCP (stdio)" --> S["calculix-mcp<br/>this repository"]
-    S --> F["Your models<br/>.inp decks · meshes · .frd results"]
-    S --> M["CalculiX MultiSolver<br/>solve · JSON telemetry"]
-    S --> G["CalculiX GraphiX GLFW<br/>geometry · meshing<br/>(contour images planned)"]
+flowchart TB
+    U(["You"])
+    C["AI client<br/>Claude Code · Antigravity · VS Code<br/>asks and phrases"]
+    S["calculix-mcp<br/>20 tools · no AI inside<br/>reads files<br/>runs ccx and cgx"]
+    subgraph CX["CalculiX"]
+        M["MultiSolver (ccx)<br/>MUMPS · Accelerate · PARDISO · SPOOLES<br/>JSON run report"]
+        G["GraphiX GLFW (cgx)<br/>geometry · meshing"]
+        F[("Your models<br/>.inp · .frd · .dat · .sta · .cvg")]
+    end
+    U -- "1 question" --> C
+    C -- "2 tool call<br/>MCP over stdio" --> S
+    S -- "solves<br/>in the background" --> M
+    S -- "builds geometry<br/>and meshes" --> G
+    S -- "reads · writes<br/>new files only" --> F
+    S -- "3 CalculiX values<br/>node id · step · file line" --> C
+    C -- "4 answer" --> U
 ```
 
 ## Part of a CalculiX toolchain
@@ -25,7 +36,7 @@ flowchart LR
 | Project | Role |
 |---|---|
 | **calculix-mcp-rs** (this repository) | The MCP server and the Rust library behind it: deck inspection, mesh checks and face selection, solver jobs, convergence diagnosis, result queries |
-| [**CalculiX MultiSolver**](https://github.com/carlomontec/CalculiX-CrunchiX-MultiSolver) | A multi-platform edition of the CalculiX solver (CrunchiX) with selectable sparse solvers (MUMPS, Apple Accelerate, PARDISO, SPOOLES) and JSON run telemetry, which `calculix-mcp` reads to report each solve |
+| [**CalculiX MultiSolver**](https://github.com/carlomontec/CalculiX-CrunchiX-MultiSolver) | A multi-platform edition of the CalculiX solver (CrunchiX) with selectable sparse solvers (MUMPS, Apple Accelerate, PARDISO, SPOOLES) and JSON run telemetry, which `calculix-mcp` reads to report each solve. With MUMPS or Accelerate it solved the rotor and NACA blade benchmarks 2 to 8 times faster than SPOOLES |
 | [**CalculiX GraphiX GLFW**](https://github.com/carlomontec/CalculiX-GraphiX-GLFW) | A multi-platform edition of the CalculiX pre- and post-processor (GraphiX) on GLFW, whose batch mode `calculix-mcp` runs to build geometry and meshes, and whose command channel will let it render contour plots |
 
 ## What a session looks like
@@ -40,6 +51,8 @@ Condensed from a real Claude Code session on the 7-sector compressor rotor bench
 > The mesh is one connected part of 10,816 C3D20R elements with no free nodes and no inverted elements; volume 8,130.8 and mass 2.15e-5 in deck units. The worst aspect ratio is 26.7, at elements 7888 and 7904.
 > The result file holds the full 342,139-node expansion. Modes 1, 3 and 5 at nodal diameter 5 are at 8,310, 11,052 and 15,321. Their stress peaks are normalised mode-shape amplitudes, not physical stresses.
 
+The agent only asks and phrases. The deck facts come from `inp_inspect`, the mesh facts from `mesh_check`, and the frequencies and the remark about normalised stresses from `frd_summary`.
+
 More examples, with the raw tool output, are in the [server README](crates/calculix-mcp/README.md); a plain-language guide to every tool is in [docs/TOOLS.md](docs/TOOLS.md).
 
 ## Highlights
@@ -49,6 +62,33 @@ More examples, with the raw tool output, are in the [server README](crates/calcu
 - Builds geometry and meshes through CalculiX GraphiX, finds contact pairs, and edits decks only by writing new files.
 - Solves on a private copy of the deck in the background and always cleans up its processes.
 - Confined to the models folder, no shell, and returns exact values with node ids instead of estimates.
+
+## No AI inside
+
+`calculix-mcp` does not generate, infer or estimate results. The AI client sits outside it and can be replaced by any MCP client; the server is plain, deterministic code.
+
+| The server | Where it comes from |
+|---|---|
+| Result values: displacements, stresses, frequencies, convergence | Read from what CalculiX wrote: `.frd`, `.dat`, `.sta`, `.cvg` and the MultiSolver JSON report |
+| Deck facts: cards, steps, sets, includes | Parsed from the `.inp` files, with file and line |
+| Checks: von Mises, principal stresses, Tresca, element volume, mass, aspect ratio | Computed from the mesh and results with fixed formulas; the aspect ratio is the longest over the shortest corner-node edge of an element |
+| Geometry and meshes | Built by CalculiX GraphiX in batch mode |
+
+What it does not have: no language model, no training data, no surrogate model, no new physics.
+
+**The numbers still need careful interpretation.** Units are whatever the deck uses, and what a value means depends on the analysis, the step and the set. The server returns the context with each number (step, mode, nodal diameter, node id, set) and adds notes where a value is easy to misread, for example that stresses from a frequency step are normalised mode-shape amplitudes, not physical stresses.
+
+## Why Rust
+
+- **One binary.** `cargo build --release` gives a single executable: no Python environment or Node runtime to install next to CalculiX, which helps on locked-down workstations and compute nodes.
+- **Large result files.** `.frd` files run to gigabytes. The library indexes them lazily and reads only the steps and sets a question needs, in parallel.
+- **Robust parsing.** The server reads files it did not write, some truncated or malformed. A bad file gives an error, not a crash.
+- **One library, two front ends.** The same `cgx-core` crate drives the MCP server and `cgx-top`.
+- **MCP support.** The official Rust MCP SDK (`rmcp`), `tokio` for background solver jobs, and tool schemas generated from the Rust types, so the schema cannot drift from the code.
+
+## Platforms
+
+CI builds and tests the workspace on Linux x86_64, Linux arm64, macOS arm64 and Windows x86_64. On Linux it also builds CalculiX MultiSolver with MUMPS, installs stock `calculix-ccx`, and drives real solves through the server over stdio. Day-to-day use so far is on macOS. Apple Accelerate is macOS only; use MUMPS or PARDISO elsewhere. On Windows, cancelling a solve ends only its direct process.
 
 `calculix-mcp` runs with stock CalculiX. With [CalculiX MultiSolver](https://github.com/carlomontec/CalculiX-CrunchiX-MultiSolver) it also gets a JSON report of every run (per-step convergence, solver, timings, mode tables), so job status and diagnosis are richer.
 
