@@ -1253,6 +1253,15 @@ esac
             let bin = dir.join("fake_cgx");
             std::fs::write(&bin, FAKE_CGX).unwrap();
             std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+            // Tests run in parallel threads. A fork in another test can briefly inherit the write
+            // handle of the script just written, and executing it then fails with ETXTBSY
+            // ("Text file busy"). Wait until the script can be executed before using it.
+            for _ in 0..100 {
+                match std::process::Command::new(&bin).arg("-bg").arg("/dev/null").output() {
+                    Err(e) if e.raw_os_error() == Some(26) => std::thread::sleep(Duration::from_millis(20)),
+                    _ => break,
+                }
+            }
             Arc::new(CgxConfig {
                 binary: bin,
                 env_passthrough: Vec::new(),
@@ -1313,7 +1322,7 @@ esac
             assert!(err.next.contains("reported errors"));
 
             let fail = run(&dir, &roots, "fail", 30).await;
-            assert_eq!((fail.status.as_str(), fail.exit_code), ("FAILED", Some(3)));
+            assert_eq!((fail.status.as_str(), fail.exit_code), ("FAILED", Some(3)), "{:?}", fail.failure);
             assert!(fail.failure.unwrap().starts_with("EXIT_CODE"));
             assert!(fail.output_tail.contains("starting\n\n--- stderr ---\nboom"), "{}", fail.output_tail);
             let _ = std::fs::remove_dir_all(&dir);
