@@ -8,7 +8,7 @@ license.workspace = true
 repository.workspace = true
 keywords.workspace = true
 categories.workspace = true
-description = "Model Context Protocol server that lets AI agents inspect, mesh, solve and post-process CalculiX models"
+description = "Model Context Protocol (MCP) server for CalculiX: deck inspection/editing, mesh checks, GraphiX batching, ccx job control, and .frd queries"
 readme = "README.md"
 
 [[bin]]

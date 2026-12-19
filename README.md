@@ -6,85 +6,87 @@
 [![CalculiX](https://img.shields.io/badge/CalculiX-native-2E7D32.svg)](http://www.calculix.de/)
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](LICENSE)
 
-**Let an AI agent work on real CalculiX models.** `calculix-mcp` is a Model Context Protocol server that gives Claude, Antigravity or any MCP client direct access to your finite-element work: it builds geometry and meshes through CalculiX GraphiX, reads decks with their whole `*INCLUDE` tree and edits them into new files, checks the mesh, selects faces and finds contact pairs, runs the solver in the background, explains convergence problems, and quotes exact results with node ids from ASCII or binary `.frd` files.
+## Introduction
 
-There is no AI model inside the server: it is a plain interface that reads CalculiX files and runs ccx and cgx, so every number in an answer comes from CalculiX, not from the language model. It is written in Rust, works on the decks and result files you already have, and never asks the model to estimate a number it can compute. The repository also includes [`cgx-top`](#cgx-top-results-in-your-terminal), a small terminal tool for checking results by hand.
+`calculix-mcp-rs` is a Rust workspace providing a Model Context Protocol (MCP) server (`calculix-mcp`), a shared CalculiX file-format and solver-interface library (`cgx-core`), and a terminal post-processor (`cgx-top`). The server communicates via JSON-RPC over `stdio` using the Rust MCP SDK (`rmcp`) and `tokio`, and uses `memmap2` and `rayon` for lazy, parallel `.frd` parsing. It contains no embedded language model or surrogate model; it acts as a deterministic interface to local CalculiX (`ccx`, `cgx`) binaries and input/result files.
+
+Through its 20 MCP tools (or directly via [`cgx-top`](#cgx-top-results-in-your-terminal)), it allows you to inspect and edit multi-file `.inp` decks across `*INCLUDE` trees, validate solid meshes and select faces or contact pairs, run CalculiX GraphiX (`.fbd`) scripts in batch mode, launch and monitor background `ccx` solves, diagnose convergence from `.sta`, `.cvg`, and `.json` logs, and query nodal extrema and stress invariants from ASCII or binary `.frd` files.
 
 ```mermaid
 flowchart TB
-    U(["You"])
-    C["AI client<br/>Claude Code · Antigravity · VS Code<br/>asks and phrases"]
-    S["calculix-mcp<br/>20 tools · no AI inside<br/>reads files<br/>runs ccx and cgx"]
+    U(["User"])
+    C["MCP client<br/>Claude Code · Antigravity · VS Code"]
+    S["calculix-mcp<br/>20 tools · Rust · deterministic<br/>parses files · spawns ccx and cgx"]
     subgraph CX["CalculiX"]
         M["MultiSolver (ccx)<br/>MUMPS · Accelerate · PARDISO · SPOOLES<br/>JSON run report"]
         G["GraphiX GLFW (cgx)<br/>geometry · meshing"]
-        F[("Your models<br/>.inp · .frd · .dat · .sta · .cvg")]
+        F[("Model files<br/>.inp · .frd · .dat · .sta · .cvg")]
     end
-    U -- "1 question" --> C
-    C -- "2 tool call<br/>MCP over stdio" --> S
-    S -- "solves<br/>in the background" --> M
-    S -- "builds geometry<br/>and meshes" --> G
+    U -- "1 request" --> C
+    C -- "2 JSON-RPC over stdio" --> S
+    S -- "spawns<br/>in background" --> M
+    S -- "runs batch scripts" --> G
     S -- "reads · writes<br/>new files only" --> F
-    S -- "3 CalculiX values<br/>node id · step · file line" --> C
-    C -- "4 answer" --> U
+    S -- "3 structured data<br/>(node id · step · file:line)" --> C
+    C -- "4 response" --> U
 ```
 
-## Part of a CalculiX toolchain
+## Related repositories
 
-`calculix-mcp` is one of three projects that together give CalculiX a modern, scriptable workflow:
+`calculix-mcp-rs` interfaces with two companion CalculiX repositories:
 
-| Project | Role |
+| Repository | Role |
 |---|---|
-| **calculix-mcp-rs** (this repository) | The MCP server and the Rust library behind it: deck inspection, mesh checks and face selection, solver jobs, convergence diagnosis, result queries |
-| [**CalculiX MultiSolver**](https://github.com/carlomontec/CalculiX-CrunchiX-MultiSolver) | A multi-platform edition of the CalculiX solver (CrunchiX) with selectable sparse solvers (MUMPS, Apple Accelerate, PARDISO, SPOOLES) and JSON run telemetry, which `calculix-mcp` reads to report each solve. With MUMPS or Accelerate it solved the rotor and NACA blade benchmarks 2 to 8 times faster than SPOOLES |
-| [**CalculiX GraphiX GLFW**](https://github.com/carlomontec/CalculiX-GraphiX-GLFW) | A multi-platform edition of the CalculiX pre- and post-processor (GraphiX) on GLFW, whose batch mode `calculix-mcp` runs to build geometry and meshes, and whose command channel will let it render contour plots |
+| **calculix-mcp-rs** (this repository) | Rust MCP server (`calculix-mcp`), core library (`cgx-core`), and terminal post-processor (`cgx-top`) for deck inspection, mesh checks, face selection, solver jobs, convergence diagnosis, and `.frd` queries |
+| [**CalculiX MultiSolver**](https://github.com/carlomontec/CalculiX-CrunchiX-MultiSolver) | Multi-platform edition of CalculiX CrunchiX (`ccx`) with selectable sparse solvers (MUMPS, Apple Accelerate, PARDISO, SPOOLES) and JSON run telemetry (`-j`) read by `calculix-mcp` for per-step convergence and timing reports |
+| [**CalculiX GraphiX GLFW**](https://github.com/carlomontec/CalculiX-GraphiX-GLFW) | Multi-platform edition of CalculiX GraphiX (`cgx`) on GLFW, used by `cgx_run_batch` for headless geometry and meshing |
 
-## What a session looks like
+## Example: compressor rotor inspection
 
-Condensed from a real Claude Code session on the 7-sector compressor rotor benchmark (a 74,000-line deck and a 409 MB result file). The numbers are the server's output.
+Excerpt from a session on the 7-sector compressor rotor benchmark (a 74,000-line deck and a 409 MB result file). Values are returned directly by the server's tools.
 
-> **You:** Is the rotor deck sound, and what did the last run give?
+> **Prompt:** Is the rotor deck sound, and what did the last run give?
 >
-> **Agent** calls `inp_inspect`, `mesh_check` and `frd_summary`, then answers:
+> **Tool calls:** `inp_inspect`, `mesh_check`, `frd_summary`
 >
-> The deck is a cyclic-symmetry model (`*CYCLIC SYMMETRY MODEL, N=7`) in 5 files with no missing includes: a static preload step at line 47, then a perturbation frequency step at line 57.
+> **Reported values:**
+>
+> The deck is a cyclic-symmetry model (`*CYCLIC SYMMETRY MODEL, N=7`) in 5 files with no missing includes: a static preload step at line 47, followed by a perturbation frequency step at line 57.
 > The mesh is one connected part of 10,816 C3D20R elements with no free nodes and no inverted elements; volume 8,130.8 and mass 2.15e-5 in deck units. The worst aspect ratio is 26.7, at elements 7888 and 7904.
-> The result file holds the full 342,139-node expansion. Modes 1, 3 and 5 at nodal diameter 5 are at 8,310, 11,052 and 15,321. Their stress peaks are normalised mode-shape amplitudes, not physical stresses.
+> The result file holds the full 342,139-node expansion. Modes 1, 3, and 5 at nodal diameter 5 are at 8,310, 11,052, and 15,321. Their stress peaks are normalised mode-shape amplitudes, not physical stresses.
 
-The agent only asks and phrases. The deck facts come from `inp_inspect`, the mesh facts from `mesh_check`, and the frequencies and the remark about normalised stresses from `frd_summary`.
+Deck facts come from `inp_inspect`, mesh metrics from `mesh_check`, and modal frequencies and the normalised-stress note from `frd_summary`.
 
-More examples, with the raw tool output, are in the [server README](crates/calculix-mcp/README.md); a plain-language guide to every tool is in [docs/TOOLS.md](docs/TOOLS.md).
+Additional examples with raw tool output are in the [server README](crates/calculix-mcp/README.md); a tool-by-tool reference is in [docs/TOOLS.md](docs/TOOLS.md).
 
-## Highlights
+## Capabilities
 
-- Works on existing decks: the whole `*INCLUDE` tree, cyclic symmetry, modal results with mode number and nodal diameter.
-- Reads large ASCII and binary `.frd` files lazily; a 409 MB file is summarised in 0.6 s.
-- Builds geometry and meshes through CalculiX GraphiX, finds contact pairs, and edits decks only by writing new files.
-- Solves on a private copy of the deck in the background and always cleans up its processes.
-- Confined to the models folder, no shell, and returns exact values with node ids instead of estimates.
+- Parses existing `.inp` decks across their full `*INCLUDE` tree, including cyclic symmetry and modal results with mode number and nodal diameter.
+- Indexes large ASCII and binary `.frd` files lazily; a 409 MB file is summarised in 0.6 s.
+- Runs CalculiX GraphiX scripts for geometry and meshing (`cgx_run_batch`), identifies contact pairs (`mesh_contact_pairs`), and writes deck edits only to new files (`inp_edit`).
+- Executes solves in private working directories in the background and cleans up child processes on cancellation or exit.
+- Confines file operations to the configured models folder without shell execution, returning exact node IDs and computed values.
 
-## No AI inside
+## Data provenance and boundaries
 
-`calculix-mcp` does not generate, infer or estimate results. The AI client sits outside it and can be replaced by any MCP client; the server is plain, deterministic code.
+`calculix-mcp` does not generate, infer, or estimate simulation results. Any MCP client sits outside the server; the server itself executes deterministic parsing and solver orchestration.
 
-| The server | Where it comes from |
+| Output category | Source |
 |---|---|
-| Result values: displacements, stresses, frequencies, convergence | Read from what CalculiX wrote: `.frd`, `.dat`, `.sta`, `.cvg` and the MultiSolver JSON report |
-| Deck facts: cards, steps, sets, includes | Parsed from the `.inp` files, with file and line |
-| Checks: von Mises, principal stresses, Tresca, element volume, mass, aspect ratio | Computed from the mesh and results with fixed formulas; the aspect ratio is the longest over the shortest corner-node edge of an element |
-| Geometry and meshes | Built by CalculiX GraphiX in batch mode |
+| Result values: displacements, stresses, frequencies, convergence | Parsed from CalculiX output files (`.frd`, `.dat`, `.sta`, `.cvg`) and the MultiSolver JSON report |
+| Deck facts: cards, steps, sets, includes | Parsed from `.inp` files with file path and line number |
+| Derived checks: von Mises, principal stresses, Tresca, volume, mass, aspect ratio | Computed from mesh coordinates and field data using fixed formulas (aspect ratio is longest over shortest corner-node edge) |
+| Geometry and meshes | Produced by CalculiX GraphiX in batch mode |
 
-What it does not have: no language model, no training data, no surrogate model, no new physics.
+**Interpretation notes:** Units match whatever system the deck uses, and physical meaning depends on the analysis type, step, and set. Tool responses include step, mode, nodal diameter, node ID, and set context, along with warnings where values are easily misread (for example, stresses in a perturbation frequency step are normalised mode-shape amplitudes).
 
-**The numbers still need careful interpretation.** Units are whatever the deck uses, and what a value means depends on the analysis, the step and the set. The server returns the context with each number (step, mode, nodal diameter, node id, set) and adds notes where a value is easy to misread, for example that stresses from a frequency step are normalised mode-shape amplitudes, not physical stresses.
+## Implementation notes
 
-## Why Rust
-
-- **One binary.** `cargo build --release` gives a single executable: no Python environment or Node runtime to install next to CalculiX, which helps on locked-down workstations and compute nodes.
-- **Large result files.** `.frd` files run to gigabytes. The library indexes them lazily and reads only the steps and sets a question needs, in parallel.
-- **Robust parsing.** The server reads files it did not write, some truncated or malformed. A bad file gives an error, not a crash.
-- **One library, two front ends.** The same `cgx-core` crate drives the MCP server and `cgx-top`.
-- **MCP support.** The official Rust MCP SDK (`rmcp`), `tokio` for background solver jobs, and tool schemas generated from the Rust types, so the schema cannot drift from the code.
+- **Single native binary:** `cargo build --release` produces a standalone executable with no Python or Node runtime dependencies.
+- **Lazy `.frd` indexing:** Large `.frd` files are memory-mapped (`memmap2`) and indexed lazily so only requested steps and sets are decoded, in parallel via `rayon`.
+- **Fault-tolerant parsing:** Malformed or truncated input/result files return structured errors rather than panicking.
+- **Shared core library:** `cgx-core` backs both `calculix-mcp` and `cgx-top`.
+- **Typed MCP schemas:** Built on the official Rust MCP SDK (`rmcp`), `tokio` for async process management, and `schemars` for compile-time JSON schema generation from Rust types.
 
 ## Platforms
 

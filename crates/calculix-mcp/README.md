@@ -2,9 +2,9 @@
 
 A Model Context Protocol (MCP) server for CalculiX. It lets an MCP client (Claude Code, Claude Desktop, or any other) inspect `.inp` decks, check a mesh and select faces by geometry, run the solver in the background, diagnose convergence from the solver's own log files, and read exact numbers out of `.frd` result files. It speaks JSON-RPC over stdio and is written in Rust on top of `cgx-core`, the parser library of this workspace.
 
-## What it does differently
+## Capabilities
 
-Most CalculiX wrappers drive a small generated model: write a deck, run it, print a few values. This server is built for decks and results that already exist:
+Supported workflows on existing and generated CalculiX models:
 
 - **Real decks.** `inp_inspect` and `inp_cards` follow the whole `*INCLUDE` tree and report keyword counts, the step plan, missing includes, sets and materials. `inp_consolidate` flattens a multi-file deck into one file on disk.
 - **Cyclic symmetry.** Decks with `*CYCLIC SYMMETRY MODEL` are recognised, and result steps carry the mode number and nodal diameter (see the compressor rotor example below).

@@ -1,6 +1,6 @@
-# The 20 tools of calculix-mcp
+# calculix-mcp Tool Reference
 
-These tools let an AI assistant read, check, edit and solve CalculiX models for you. You talk to the assistant in plain language and it picks the tools; you never call them by hand. Paths are relative to the models folder, the folder that holds your models (see `models_folder`). The examples below were run for real; numbers are shortened and are in deck units.
+Reference for the 20 MCP tools exposed by `calculix-mcp` for reading, checking, editing, solving, and post-processing CalculiX models. Paths are relative to the configured models folder (`models_folder`). The examples below were run on real models; values are shortened and reported in deck units.
 
 ## Overview
 
